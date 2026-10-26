@@ -8,6 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 FLUID_VERSION=0.17.7
+FLUID_SHA256=e129e4dca8fabfb724b12d07cb2809d5db9698414d00b8d385ac86a6031e5eef
 F="vendor/FluidAudio-$FLUID_VERSION/Sources"
 O=.build-manual
 TARGET=arm64-apple-macos15
@@ -23,7 +24,14 @@ echo "Using SDK: $SDKROOT"
 if [[ ! -d "$F" ]]; then
   echo "Fetching FluidAudio $FLUID_VERSION source…"
   mkdir -p vendor
-  curl -fsL "https://github.com/FluidInference/FluidAudio/archive/refs/tags/v$FLUID_VERSION.tar.gz" | tar -xz -C vendor
+  curl -fsL -o vendor/fluidaudio.tar.gz "https://github.com/FluidInference/FluidAudio/archive/refs/tags/v$FLUID_VERSION.tar.gz"
+  # Pinned hash of the v0.17.7 source archive; refuse to build from anything else.
+  if [[ "$(shasum -a 256 vendor/fluidaudio.tar.gz | cut -d' ' -f1)" != "$FLUID_SHA256" ]]; then
+    echo "error: FluidAudio source archive checksum mismatch" >&2
+    rm -f vendor/fluidaudio.tar.gz
+    exit 1
+  fi
+  tar -xzf vendor/fluidaudio.tar.gz -C vendor && rm vendor/fluidaudio.tar.gz
 fi
 
 MODULE_FLAGS=(

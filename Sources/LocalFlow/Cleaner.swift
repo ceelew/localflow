@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Turns a raw transcript into polished text using a small local LLM served by llama.cpp,
 /// with a rule-based fallback so dictation still works if the LLM is slow or misbehaves.
@@ -29,7 +30,8 @@ final class Cleaner {
             if Self.looksSafe(input: raw, output: output) {
                 return (RuleCleaner.applyDictionary(output, terms: terms), "llm")
             }
-            Log.info("llm: output rejected by sanity check: \(output)")
+            // Never log dictated text: the log file is plain text on disk.
+            Log.info("llm: output rejected by sanity check (\(output.count) chars)")
         } catch {
             Log.info("llm: falling back to rules (\(error))")
         }
@@ -54,6 +56,7 @@ final class Cleaner {
         var request = URLRequest(url: URL(string: "http://127.0.0.1:\(Config.llmPort)/v1/chat/completions")!)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(server.apiKey)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, _) = try await URLSession.shared.data(for: request)
@@ -260,8 +263,15 @@ func withTimeout<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () 
 }
 
 /// Runs llama.cpp's llama-server as a child process bound to localhost only.
+/// Each launch gets a random API key, so other programs on the Mac can't use the server,
+/// and the /slots monitoring endpoint is turned off.
 final class LlamaServer {
     private var process: Process?
+    let apiKey: String = {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return bytes.map { String(format: "%02x", $0) }.joined()
+    }()
 
     func start() async throws {
         let fm = FileManager.default
@@ -271,7 +281,20 @@ final class LlamaServer {
         guard fm.fileExists(atPath: Config.modelFile.path) else {
             throw NSError(domain: "LocalFlow", code: 3, userInfo: [NSLocalizedDescriptionKey: "Model not found at \(Config.modelFile.path). Run setup.sh."])
         }
-        if await isHealthy() { return }  // already running (e.g. left over from a previous launch)
+        // A server left over from a previous launch has a different key, so stop it and start fresh.
+        if await isHealthy() {
+            let pkill = Process()
+            pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            pkill.arguments = ["-f", "\(Config.llamaServer.path) .*--port \(Config.llmPort)( |$)"]
+            try? pkill.run()
+            pkill.waitUntilExit()
+            try await Task.sleep(nanoseconds: 500_000_000)
+        }
+
+        // Pass the key in a file only this user can read, not on the command line where `ps` shows it.
+        let keyFile = FileManager.default.temporaryDirectory.appendingPathComponent("localflow-\(UUID().uuidString).key")
+        FileManager.default.createFile(atPath: keyFile.path, contents: Data(apiKey.utf8), attributes: [.posixPermissions: 0o600])
+        defer { try? FileManager.default.removeItem(at: keyFile) }
 
         let p = Process()
         p.executableURL = Config.llamaServer
@@ -282,6 +305,8 @@ final class LlamaServer {
             "-ngl", "99",
             "-c", "4096",
             "-np", "1",
+            "--api-key-file", keyFile.path,
+            "--no-slots",
         ]
         let logHandle = try? FileHandle(forWritingTo: Self.serverLog())
         logHandle?.seekToEndOfFile()

@@ -4,6 +4,8 @@ A push-to-talk dictation app for macOS that works like Wispr Flow but runs entir
 
 Hold the hotkey (Right Option by default), speak, and let go. The cleaned-up text is pasted wherever your cursor is.
 
+See [SECURITY.md](SECURITY.md) for what the app can access, its network activity, and how that was verified.
+
 ## How it works
 
 ```
