@@ -6,7 +6,9 @@ import ServiceManagement
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private let recorder = AudioRecorder()
-    private let transcriber = Transcriber()
+    private var transcriber = Transcriber()
+    /// Parakeet normally takes well under a second; anything near this means it's stuck.
+    private static let asrTimeoutSeconds = 10.0
     private let cleaner = Cleaner()
     private var hotkey: HotkeyMonitor!
     private var isRecording = false
@@ -28,9 +30,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rebuildMenu()
 
         requestPermissions()
+        // After sleep, make sure speech-to-text still responds before the next dictation needs it.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Log.info("system: woke from sleep; checking speech-to-text")
+            self?.checkTranscriber()
+        }
+        let asrAtLaunch = transcriber
         Task {
             do {
-                async let asr: Void = transcriber.load()
+                async let asr: Void = asrAtLaunch.load()
                 async let llm: Void = cleaner.start()
                 _ = try await (asr, llm)
                 await MainActor.run {
@@ -133,6 +141,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// Replace a stuck speech model with a freshly loaded one. The stuck instance is abandoned.
+    private func reloadTranscriber() {
+        let fresh = Transcriber()
+        transcriber = fresh
+        Task {
+            do {
+                try await fresh.load()
+            } catch {
+                Log.info("asr: reload failed: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Run one second of silence through speech-to-text; reload the model if it doesn't answer.
+    private func checkTranscriber() {
+        let asr = transcriber
+        Task {
+            let t0 = Date()
+            do {
+                _ = try await withTimeout(Self.asrTimeoutSeconds) { try await asr.transcribe([Float](repeating: 0, count: 16_000)) }
+                Log.info("asr: responding (\(ms(since: t0)) ms)")
+            } catch {
+                Log.info("asr: not responding after wake (\(error)); reloading the speech model")
+                await MainActor.run { self.reloadTranscriber() }
+            }
+        }
+    }
+
     /// The hotkey turned out to be part of a keyboard shortcut: stop the mic and discard the audio.
     private func cancelRecording() {
         guard isRecording else { return }
@@ -158,10 +194,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         set(.working)
         let released = Date()
         let app = targetApp
+        let asr = transcriber
+        Log.info("dictation: key held \(Int(held * 1000)) ms; transcribing \(samples.count / 16) ms of audio")
         Task {
             defer { Task { @MainActor in self.pill.hide(); self.set(.idle) } }
             do {
-                let raw = try await transcriber.transcribe(samples)
+                let raw = try await withTimeout(Self.asrTimeoutSeconds) { try await asr.transcribe(samples) }
                 let asrMs = ms(since: released)
                 guard !raw.isEmpty else {
                     Log.info("dictation: no speech recognized in \(samples.count / 16) ms of audio")
@@ -171,6 +209,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let totalMs = ms(since: released)
                 Log.info("dictation: app=\(app ?? "?") audio=\(samples.count / 16)ms asr=\(asrMs)ms total=\(totalMs)ms path=\(path)")
                 await MainActor.run { Paster.insert(text) }
+            } catch is TimeoutError {
+                Log.info("asr: no result after \(Int(Self.asrTimeoutSeconds)) s; reloading the speech model")
+                Sounds.play("Basso")
+                await MainActor.run { self.reloadTranscriber() }
             } catch {
                 Log.info("dictation failed: \(error)")
             }

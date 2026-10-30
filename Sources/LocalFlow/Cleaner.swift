@@ -249,16 +249,33 @@ enum RuleCleaner {
 
 struct TimeoutError: Error {}
 
+/// Lets exactly one of several racing tasks resume a continuation.
+private final class Once: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+    func claim() -> Bool { lock.withLock { defer { done = true }; return !done } }
+}
+
+/// Returns the work's result, or throws TimeoutError once `seconds` pass, whichever comes first.
+/// Unlike a task group, this returns at the deadline even if the work ignores cancellation
+/// (a stuck Core ML call, say); the stuck task is cancelled and abandoned.
 func withTimeout<T: Sendable>(_ seconds: Double, _ work: @escaping @Sendable () async throws -> T) async throws -> T {
-    try await withThrowingTaskGroup(of: T.self) { group in
-        group.addTask { try await work() }
-        group.addTask {
-            try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            throw TimeoutError()
+    let once = Once()
+    var workTask: Task<Void, Never>?
+    defer { workTask?.cancel() }
+    return try await withCheckedThrowingContinuation { continuation in
+        workTask = Task {
+            do {
+                let value = try await work()
+                if once.claim() { continuation.resume(returning: value) }
+            } catch {
+                if once.claim() { continuation.resume(throwing: error) }
+            }
         }
-        let result = try await group.next()!
-        group.cancelAll()
-        return result
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if once.claim() { continuation.resume(throwing: TimeoutError()) }
+        }
     }
 }
 
