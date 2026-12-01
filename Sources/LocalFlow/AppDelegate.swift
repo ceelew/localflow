@@ -3,7 +3,7 @@ import ApplicationServices
 import AVFoundation
 import ServiceManagement
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private let recorder = AudioRecorder()
     private var transcriber = Transcriber()
@@ -243,6 +243,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func rebuildMenu() {
         let menu = NSMenu()
+        menu.delegate = self
+        populate(menu)
+        statusItem.menu = menu
+    }
+
+    /// macOS calls this just before the menu opens, so the permission status shown is always current.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        if menu === statusItem.menu { populate(menu) }
+    }
+
+    private func populate(_ menu: NSMenu) {
+        menu.removeAllItems()
         let missing = [
             (AVCaptureDevice.authorizationStatus(for: .audio) == .authorized, "Microphone", "Privacy_Microphone"),
             (hotkey.isActive, "Input Monitoring", "Privacy_ListenEvent"),
@@ -288,7 +300,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(log)
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Quit LocalFlow", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
-        statusItem.menu = menu
     }
 
     @objc private func chooseKey(_ sender: NSMenuItem) {
