@@ -58,6 +58,8 @@ This runs the real pipeline (fast path, LLM, safety checks) and prints failures,
 
 With spoken-punctuation handling (16 more cases, 139 total): 132/139 (95%), median 357 ms.
 
+Dictations of 20 words or more now always go through cleanup, even when they sound fluent (4 more cases, 143 total): 136/143 (95%), median 356 ms. Long passages take about 1.5 to 2 seconds.
+
 The remaining failures are judgment calls where the 4B model over-edits ("He said that that was" → "He said that was", or dropping "I think").
 
 Model comparison on the same build (one grading bug, which marked Llama's correct "March 5th" as wrong, is counted as a pass):

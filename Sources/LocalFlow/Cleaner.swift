@@ -22,11 +22,14 @@ final class Cleaner {
         let raw = RuleCleaner.applySpokenMarks(RuleCleaner.applySpokenBreaks(transcript))
         let terms = Config.dictionaryTerms()
         let quick = RuleCleaner.applyDictionary(RuleCleaner.clean(raw), terms: terms)
-        // Fluent speech doesn't need the LLM: Parakeet already punctuates, so skip ~0.5 s of work.
-        if !RuleCleaner.needsLLM(raw) { return (quick, "fast-path") }
+        // Short fluent phrases don't need the LLM: Parakeet already punctuates, so skip ~0.5 s of work.
+        let words = raw.split(whereSeparator: { $0 == " " || $0 == "\n" }).count
+        if words < Config.alwaysCleanWordCount && !RuleCleaner.needsLLM(raw) { return (quick, "fast-path") }
 
+        // Longer passages take longer to rewrite, so allow about 1 extra second per 25 words.
+        let timeout = Config.llmTimeoutSeconds + Double(words) / 25
         do {
-            let output = try await withTimeout(Config.llmTimeoutSeconds) { try await self.complete(raw, app: app) }
+            let output = try await withTimeout(timeout) { try await self.complete(raw, app: app) }
             if Self.looksSafe(input: raw, output: output) {
                 return (RuleCleaner.applyDictionary(output, terms: terms), "llm")
             }

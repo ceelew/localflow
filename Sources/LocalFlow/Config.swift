@@ -29,6 +29,9 @@ enum Config {
     static let minHoldSeconds = 0.3
     /// If the LLM takes longer than this, paste the rule-based cleanup instead.
     static let llmTimeoutSeconds = 4.0
+    /// Dictations at least this long always go through the cleanup model, even when they sound fluent,
+    /// so long passages get grammar, punctuation, and misheard-word fixes. Shorter fluent phrases skip it.
+    static let alwaysCleanWordCount = 20
 
     /// Words and names you want spelled a particular way, one per line.
     static func dictionaryTerms() -> [String] {
