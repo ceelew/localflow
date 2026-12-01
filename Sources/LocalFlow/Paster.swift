@@ -4,14 +4,16 @@ import CoreGraphics
 
 /// Inserts text at the cursor of the frontmost app by pasting, then restores the old clipboard.
 enum Paster {
-    static func insert(_ text: String) {
-        guard !text.isEmpty else { return }
+    /// Returns false if nothing was pasted.
+    @discardableResult
+    static func insert(_ text: String) -> Bool {
+        guard !text.isEmpty else { return false }
         // A password field has focus: macOS blocks synthetic keystrokes there, and dictation
         // shouldn't land on the clipboard either.
         if IsSecureEventInputEnabled() {
             Log.info("paste: secure input field focused; not pasting")
             Sounds.play("Basso")
-            return
+            return false
         }
         if !CGPreflightPostEventAccess() {
             Log.info("paste: Accessibility not granted, so Cmd+V can't be sent")
@@ -46,6 +48,7 @@ enum Paster {
             }
             if !items.isEmpty { pasteboard.writeObjects(items) }
         }
+        return true
     }
 
     private static func sendCommandV() {

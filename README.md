@@ -16,7 +16,8 @@ release  ──► Qwen3-4B-Instruct via llama.cpp (localhost only) ──► cl
 - **Speech-to-text:** NVIDIA Parakeet TDT 0.6B v3 through the FluidAudio library. It runs on the Apple Neural Engine and adds punctuation itself.
 - **Cleanup:** Qwen3-4B-Instruct (Q4_K_M quantization) served by `llama-server` on `127.0.0.1:8178`. It removes fillers, stutters and false starts, applies self-corrections ("2, no wait, 3"), fixes grammar and formats lists. The instructions are in `Sources/LocalFlow/Cleaner.swift` (`Prompt`).
 - **Safety net:** if the LLM takes longer than 4 s, or its output looks like it answered your words instead of cleaning them, a rule-based cleanup is pasted instead. Short phrases with no fillers skip the LLM entirely.
-- **Dictionary:** menu bar ▸ Edit Dictionary. Add names and jargon one per line, and the LLM will spell them that way.
+- **Dictionary:** menu bar ▸ Edit Dictionary. Add names and jargon one per line, and the LLM will spell them that way. For a word speech-to-text keeps mishearing, add a line like `cooper netties -> Kubernetes` and LocalFlow swaps it before cleanup.
+- **Learn from corrections:** if you fix a name or term by hand right after dictating, LocalFlow notices and offers it under menu bar ▸ Suggested Words. Pick one to add it to the dictionary. It ignores ordinary rewording ("meeting" to "call") and never reads password fields. See [SECURITY.md](SECURITY.md) for exactly what it reads. Turn it off with menu bar ▸ Learn from Corrections.
 
 ## Setup
 
@@ -37,6 +38,7 @@ If you pick **Fn** as the hotkey, set System Settings ▸ Keyboard ▸ "Press �
 ```bash
 .build-manual/LocalFlow --test-text "um so I think we should uh ship it on Friday no wait Monday"
 .build-manual/LocalFlow --test-audio sample.wav
+.build-manual/LocalFlow --test-corrections   # checks the learn-from-corrections comparison
 ```
 
 `scripts/test-prompt.sh` runs every line in `scripts/cases.txt` through the cleanup model. Use it after you change the instructions.

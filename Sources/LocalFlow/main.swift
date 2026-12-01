@@ -17,6 +17,10 @@ if args.count >= 3, args[1] == "--eval" {
     semaphore.wait()
     exit(0)
 }
+//   LocalFlow --test-corrections   check the learn-from-corrections comparison against built-in cases
+if args.count >= 2, args[1] == "--test-corrections" {
+    exit(CorrectionTests.run() ? 0 : 1)
+}
 if args.count >= 3, args[1] == "--test-audio" || args[1] == "--test-text" {
     let semaphore = DispatchSemaphore(value: 0)
     Task {

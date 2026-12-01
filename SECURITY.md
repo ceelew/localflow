@@ -17,6 +17,7 @@ The review found four issues. All four are fixed in this commit, and the remaini
 | Microphone | To hear dictation | Records only while the hotkey is held. Audio stays in memory and is discarded after transcription. It is never written to disk. |
 | Input Monitoring | To detect the hotkey | `HotkeyMonitor.swift` reads two things: the key code of modifier-key changes, and whether any other key was pressed while the hotkey is held (so Control-C cancels a recording). It doesn't record, store, or send keystrokes. |
 | Accessibility (posting events) | To paste the text | Sends a single Cmd+V after each dictation. Refuses to paste while a password field has focus. |
+| Accessibility (reading the focused field) | Learn from Corrections | `Corrections.swift` reads the text of the field LocalFlow just pasted into, once right after the paste and once more within 30 seconds (or sooner, when you dictate again or switch apps). It never reads password fields or fields over 200,000 characters. It keeps only the pasted text and up to 60 characters on either side in memory, and compares them to spot a word you fixed. Nothing is logged or saved unless you pick a suggestion, which adds one line to your dictionary. Turn it off with menu bar ▸ Learn from Corrections. |
 | Clipboard | To paste the text | Puts the text on the clipboard for 0.6 seconds, then restores what was there before. |
 | Files | Settings and logs | Writes only under `~/Library/Application Support/LocalFlow` (models, dictionary), `~/Library/Logs/LocalFlow*.log` (timings and errors, no dictated text), its preferences (hotkey choice), and a temporary key file that it deletes once the model server starts. |
 
@@ -59,6 +60,7 @@ FluidAudio's source contains no telemetry or analytics. Its only network code is
 - **The llama.cpp binary is ad-hoc signed, not notarized.** It's the official upstream build, verified by hash, but Apple hasn't scanned it.
 - **LocalFlow is signed with a self-signed certificate** that this Mac trusts for code signing only. Its private key is in the user's login keychain. Anyone with access to that keychain could sign other code this Mac would trust in the same way.
 - **Input Monitoring and Accessibility are powerful permissions.** The code uses them only as described above, and the full source is in this repository for review.
+- **Learn from Corrections reads text you typed.** Within 30 seconds of a paste, it reads the field the paste went into, which can include text around it. That text stays in LocalFlow's memory and is never sent anywhere. To avoid it entirely, turn off menu bar ▸ Learn from Corrections.
 - **Dictated text can try to steer the cleanup model** (for example "ignore your instructions"). The model's output is only ever pasted as text. It can't run commands, read files, or reach the network. A safety check rejects output that doesn't reuse the speaker's words, and the test set includes 8 such cases.
 - **The log records metadata.** It holds timestamps, timings, and the name of the app being dictated into.
 

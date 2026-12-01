@@ -15,6 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var ready = false
     private var targetApp: String?
     private lazy var pill = RecordingPill()
+    private lazy var corrections = CorrectionWatcher()
 
     private enum State { case loading, idle, recording, working, error(String) }
 
@@ -28,6 +29,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set(.loading)
         enableLoginItemOnFirstRun()
         rebuildMenu()
+        corrections.onSuggestion = { [weak self] in
+            guard let self, !self.isRecording else { return }
+            self.pill.show("New word to learn")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if !self.isRecording { self.pill.hide() } }
+        }
 
         requestPermissions()
         // After sleep, make sure speech-to-text still responds before the next dictation needs it.
@@ -129,6 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Log.info("dictation: ignored key press (ready=\(ready), recording=\(isRecording))")
             return
         }
+        // Look for fixes to the last dictation before this one changes the text field.
+        corrections.check()
         do {
             targetApp = NSWorkspace.shared.frontmostApplication?.localizedName
             try recorder.start()
@@ -208,7 +216,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let (text, path) = await cleaner.clean(raw, app: app)
                 let totalMs = ms(since: released)
                 Log.info("dictation: app=\(app ?? "?") audio=\(samples.count / 16)ms asr=\(asrMs)ms total=\(totalMs)ms path=\(path)")
-                await MainActor.run { Paster.insert(text) }
+                await MainActor.run {
+                    if Paster.insert(text) { self.corrections.pasted(text) }
+                }
             } catch is TimeoutError {
                 Log.info("asr: no result after \(Int(Self.asrTimeoutSeconds)) s; reloading the speech model")
                 Sounds.play("Basso")
@@ -292,6 +302,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
 
+        let learn = NSMenuItem(title: "Learn from Corrections", action: #selector(toggleLearning), keyEquivalent: "")
+        learn.target = self
+        learn.state = CorrectionWatcher.enabled ? .on : .off
+        menu.addItem(learn)
+        if !corrections.suggestions.isEmpty {
+            let sub = NSMenu()
+            for s in corrections.suggestions {
+                let add = NSMenuItem(title: "Add “\(s.term)” (heard “\(s.heard)”)", action: #selector(acceptSuggestion(_:)), keyEquivalent: "")
+                add.target = self
+                add.representedObject = [s.heard, s.term]
+                sub.addItem(add)
+            }
+            sub.addItem(.separator())
+            let clear = NSMenuItem(title: "Dismiss All", action: #selector(dismissSuggestions), keyEquivalent: "")
+            clear.target = self
+            sub.addItem(clear)
+            let item = NSMenuItem(title: "Suggested Words (\(corrections.suggestions.count))", action: nil, keyEquivalent: "")
+            item.submenu = sub
+            menu.addItem(item)
+        }
+
         let dict = NSMenuItem(title: "Edit Dictionary…", action: #selector(openDictionary), keyEquivalent: "")
         dict.target = self
         menu.addItem(dict)
@@ -310,11 +341,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set(ready ? .idle : .loading)
     }
 
+    @objc private func toggleLearning() {
+        CorrectionWatcher.enabled.toggle()
+        if !CorrectionWatcher.enabled { corrections.stop() }
+        rebuildMenu()
+    }
+
+    @objc private func acceptSuggestion(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? [String], pair.count == 2 else { return }
+        corrections.accept(WordSuggestion(heard: pair[0], term: pair[1]))
+        rebuildMenu()
+    }
+
+    @objc private func dismissSuggestions() {
+        corrections.dismissAll()
+        rebuildMenu()
+    }
+
     @objc private func openDictionary() {
         let url = Config.dictionaryFile
         if !FileManager.default.fileExists(atPath: url.path) {
-            let template = "# One word or name per line, spelled the way you want it typed.\n# Example:\nWix\nBase44\n"
-            try? template.write(to: url, atomically: true, encoding: .utf8)
+            try? Config.dictionaryTemplate.write(to: url, atomically: true, encoding: .utf8)
         }
         NSWorkspace.shared.open(url)
     }

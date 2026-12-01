@@ -19,7 +19,8 @@ final class Cleaner {
     /// Returns cleaned text and which path produced it, for logging.
     /// `app` is the frontmost app's name, used only as a tone hint.
     func clean(_ transcript: String, app: String? = nil) async -> (text: String, path: String) {
-        let raw = RuleCleaner.applySpokenMarks(RuleCleaner.applySpokenBreaks(transcript))
+        let raw = RuleCleaner.applyReplacements(
+            RuleCleaner.applySpokenMarks(RuleCleaner.applySpokenBreaks(transcript)), Config.dictionaryReplacements())
         let terms = Config.dictionaryTerms()
         let quick = RuleCleaner.applyDictionary(RuleCleaner.clean(raw), terms: terms)
         // Short fluent phrases don't need the LLM: Parakeet already punctuates, so skip ~0.5 s of work.
@@ -224,6 +225,19 @@ enum RuleCleaner {
                                           options: [.regularExpression, .caseInsensitive])
         t = t.replacingOccurrences(of: #"[,.]?\s*\bnew line\b[,.]?\s*"#, with: "\n",
                                    options: [.regularExpression, .caseInsensitive])
+        return t
+    }
+
+    /// Swaps words speech-to-text keeps mishearing for what the user wants ("cooper netties" -> "Kubernetes").
+    static func applyReplacements(_ text: String, _ pairs: [(heard: String, term: String)]) -> String {
+        var t = text
+        for (heard, term) in pairs {
+            // Match the heard words with any spacing or punctuation the transcript put between them.
+            let words = heard.split(separator: " ").map { NSRegularExpression.escapedPattern(for: String($0)) }
+            let pattern = #"\b"# + words.joined(separator: #"[\s,.-]+"#) + #"\b"#
+            t = t.replacingOccurrences(of: pattern, with: NSRegularExpression.escapedTemplate(for: term),
+                                       options: [.regularExpression, .caseInsensitive])
+        }
         return t
     }
 
